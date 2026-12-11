@@ -60,7 +60,7 @@ and note the time. You do not need to give them your own password.
 | File | What it answers |
 |---|---|
 | 00-hardware.txt | Serial, model, chip, memory, SSD model, Bluetooth chip and battery cycle count against the baseline. A new battery starts near zero cycles, so a swapped one shows up straight away. |
-| 01-accounts, 02-logins | Every local account, who is an admin, when each account was created, and `last` |
+| 01-accounts, 02-logins | Every local account, who is an admin, when each account was created, and `last`. Creation time comes from `accountPolicyData`'s `creationTime`: the record file under `/var/db/dslocal` is rewritten on changes, so its birth time drifts |
 | 03-files-*, 04-shell-*, 05-safari-* | What the shop's account created or changed, its shell history and its Safari history |
 | 06-quarantine | Files downloaded through any app since drop-off, in their account and yours |
 | 07-installs | Installer receipts and new apps in /Applications |
@@ -75,13 +75,21 @@ match prints `KNOWN` with what the tool is and how to remove it. Anything else p
 
 ## Why it is fast
 
-The obvious tool is `log show`, and it is slow. It decompresses a day of tracev3 files whatever
-predicate you give it, which took several minutes on my machine, and I wanted an answer while
-I was still standing at the counter. check.sh never parses the log. Every check reads a small
-file or SQLite database directly, and they run in parallel. In its first second it starts
+The obvious tool is `log show`, and how slow it is depends on the predicate. On my Mac, over
+the 25-hour repair window:
+
+| Query | Time | Lines |
+|---|---|---|
+| `log show --predicate 'process == "sudo"'` | 2.5 s | 5 |
+| The same query against the `log collect` archive | 1.3 s | 5 |
+| One broad sweep with `--info` (loginwindow, sudo, sshd, TCC, diskarbitrationd, installd, sharingd, kernel, `eventMessage CONTAINS "LaunchServices: Launching"`) | 214 s | 959,973 |
+
+A broad sweep is what you want when you do not yet know what happened, and three and a half
+minutes is too long to stand at a counter. So check.sh never parses the log. Every check reads a
+small file or SQLite database directly, and they run in parallel. In its first second it starts
 `log collect --start <drop-off>`, which copies the raw log into the output folder without
-parsing it. The slow questions (sudo commands, privacy grants, USB disks) can be answered from
-that archive afterwards, even after macOS has rotated its own copy. `proof.sh` asks them.
+parsing it, so the narrow questions can be asked of the archive later, even after macOS has
+rotated its own copy. `proof.sh` asks them.
 
 ## What it can and cannot tell you
 

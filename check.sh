@@ -46,7 +46,7 @@ LOGPID=$!
 
 run() { local n="$1"; shift; { printf '$ %s\n' "$*"; bash -c "$*" 2>&1; } > "$D/$n.txt"; }
 
-run 01-accounts "dscl . -list /Users UniqueID | awk '\$2>=500'; echo; dscl . -read /Groups/admin GroupMembership; echo; for u in \$(dscl . -list /Users UniqueID | awk '\$2>=501{print \$1}'); do stat -f \"%SB  created  \$u\" /var/db/dslocal/nodes/Default/users/\$u.plist; done" &
+run 01-accounts "dscl . -list /Users UniqueID | awk '\$2>=500'; echo; dscl . -read /Groups/admin GroupMembership; echo; for u in \$(dscl . -list /Users UniqueID | awk '\$2>=501{print \$1}'); do echo \"\$u: creationTime \$(dscl . -readpl /Users/\$u accountPolicyData creationTime 2>/dev/null | awk '{print \$2}'), home folder born \$(stat -f %SB /Users/\$u 2>/dev/null), record file born \$(stat -f %SB /var/db/dslocal/nodes/Default/users/\$u.plist)\"; done" &
 run 02-logins "last | head -30" &
 for u in $ACCT; do
   run "03-files-$u" "find /Users/$u -type f -newermt '$SINCE' -not -path '*/Library/Caches/*' -not -path '*/Library/Containers/*' -exec stat -f '%Sm  %N' {} + 2>/dev/null | sort | head -200" &
@@ -54,7 +54,7 @@ for u in $ACCT; do
   run "05-safari-$u" "sqlite3 -readonly /Users/$u/Library/Safari/History.db \"select datetime(visit_time+978307200,'unixepoch','localtime'), url from history_visits v join history_items i on i.id=v.history_item order by visit_time\" | tail -80" &
 done
 run 06-quarantine "for u in $ACCT $ME; do echo \"== \$u\"; sqlite3 -readonly /Users/\$u/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2 \"select datetime(LSQuarantineTimeStamp+978307200,'unixepoch','localtime'), LSQuarantineAgentName, LSQuarantineDataURLString from LSQuarantineEvent where LSQuarantineTimeStamp > strftime('%s','$SINCE','utc')-978307200\" 2>&1; done" &
-run 07-installs "plutil -convert json -o - /Library/Receipts/InstallHistory.plist | python3 -c 'import json,sys; [print(e.get(\"date\"),e.get(\"displayName\"),e.get(\"processName\")) for e in json.load(sys.stdin)[-20:]]'; echo; find /Applications -maxdepth 1 -newermt '$SINCE' 2>/dev/null" &
+run 07-installs "python3 -c 'import plistlib; [print(e.get(\"date\"), e.get(\"displayName\"), e.get(\"processName\")) for e in plistlib.load(open(\"/Library/Receipts/InstallHistory.plist\",\"rb\"))[-20:]]'; echo; find /Applications -maxdepth 1 -newermt '$SINCE' 2>/dev/null" &
 run 08-persistence "find /Library/LaunchAgents /Library/LaunchDaemons /Library/PrivilegedHelperTools $H/Library/LaunchAgents /Library/StartupItems -newermt '$SINCE' 2>/dev/null; for u in $ACCT; do find /Users/\$u/Library/LaunchAgents -newermt '$SINCE' 2>/dev/null; done; echo; profiles list -all 2>&1 | head -20; echo; systemsetup -getremotelogin 2>&1; launchctl print system/com.apple.screensharing 2>&1 | head -2; echo; find /etc/hosts /etc/sudoers /etc/sudoers.d -newermt '$SINCE' 2>/dev/null" &
 run 09-yours-touched "find '$H' -xdev -type f \\( -newerct '$SINCE' -o -newerat '$SINCE' \\) \\( -path '*/.ssh/*' -o -path '*/Keychains/*' -o -path '*/Documents/*' -o -path '*/Desktop/*' -o -path '*/Library/Messages/*' -o -path '*Cookies*' -o -path '*/Login Data*' ${EXTRA_PATHS:+-o -path '*$EXTRA_PATHS*'} \\) -not -path '*/.git/*' -exec stat -f 'mod %Sm  read %Sa  %N' {} + 2>/dev/null | sort | tail -100" &
 run 10-app-usage "sqlite3 -readonly /private/var/db/CoreDuet/Knowledge/knowledgeC.db \"select datetime(ZSTARTDATE+978307200,'unixepoch','localtime'), ZVALUESTRING from ZOBJECT where ZSTREAMNAME='/app/usage' and ZSTARTDATE > strftime('%s','$SINCE','utc')-978307200 order by ZSTARTDATE\" 2>&1 | tail -100" &
@@ -108,7 +108,10 @@ val() { awk -F': ' -v k="$1" '$0 ~ k {print $2; exit}' "$hw"; }
   echo
   cat "$D/00-hardware.txt"; echo
   for u in $ACCT; do
-    c="$(stat -f '%SB' /var/db/dslocal/nodes/Default/users/"$u".plist 2>/dev/null)"
+    # The record file under dslocal is rewritten on changes, so its birth time drifts. accountPolicyData's
+    # creationTime (seconds since 1970) and the home folder's birth time are the ones to trust.
+    ct="$(dscl . -readpl /Users/"$u" accountPolicyData creationTime 2>/dev/null | awk '{print $2}')"
+    if [ -n "$ct" ]; then c="$(date -r "${ct%.*}" '+%b %e %H:%M:%S %Y')"; else c="$(stat -f '%SB' /Users/"$u" 2>/dev/null)"; fi
     echo "ACCOUNT  $u: created ${c:-?}, admin: $(dscl . -read /Groups/admin GroupMembership 2>/dev/null | grep -qw "$u" && echo yes || echo no), files changed since drop-off: $(($(wc -l < "$D/03-files-$u.txt") - 1)), shell history lines: $(($(wc -l < "$D/04-shell-$u.txt") - 1))"
   done
   echo
