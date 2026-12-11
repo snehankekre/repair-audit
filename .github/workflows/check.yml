@@ -1,0 +1,12 @@
+name: check
+on: [push, pull_request]
+jobs:
+  lint:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install shellcheck
+      - run: bash -n *.sh
+      - run: shellcheck -S warning *.sh
+      - name: known-tools.tsv has four columns on every line
+        run: awk -F'\t' 'NF!=4 {print FILENAME":"NR": "NF" columns"; bad=1} END {exit bad}' known-tools.tsv
